@@ -9,19 +9,17 @@
 -- 不新增 prefab、不新增 UPGRADETYPES，只约定两个标签：
 --     greengem_targetable  加在奔雷矛上 → 可被绿宝石改造
 --     greengem_attuned     加在奔雷矛上 → 已被改造（每把武器只允许一次）
--- 改造层数记在 inst._greengem_count，读档时按层数补回数值。
+-- 改造状态记在 inst._greengem_count，读档时补回数值。
 --
--- 使用门槛：只有「古铸的充能奔雷矛」可以使用绿宝石，
--- 即 prefab == spear_wathgrithr_lightning_charged 且带古铸状态
+-- 使用门槛：古铸奔雷矛（普通 / 充能均可）可以使用绿宝石，
+-- 即带古铸状态 + greengem_targetable 标签
 -- （服务端看 ancient 标签，客户端看 ancientcast 模块同步的 net 标记）。
 --
--- 每次使用：位面伤害 +30，持续一天
--- （TUNING.TOTAL_DAY_TIME = 480 秒）。到期后自动撤销加成、
--- 清掉改造状态，之后可以再次使用绿宝石。
+-- 每次使用：位面伤害 +30，永久有效，不再到期，也不需要再次使用绿宝石。
 --
 -- 改造状态需要让客户端也知道（客户端要隐藏「使用」动作），
 -- 而标签不会同步到客户端，所以额外挂一个 net_bool 做镜像。
--- 到期时间用绝对时间戳写进存档，读档后按剩余时间重新排任务。
+-- 状态本身写进存档，读档后直接恢复。
 
 local G = require("shared/genv")
 local Shared = require("shared/weapon")
@@ -30,21 +28,15 @@ local AncientConfig = require("ancient_cast/config")
 
 local AddPrefabPostInit = G.Get("AddPrefabPostInit")
 local net_bool = G.Get("net_bool")
-local net_int = G.Get("net_int")
-local TUNING = G.Get("TUNING")
 local TheWorld = G.Lazy("TheWorld")
-local GetTime = G.Lazy("GetTime")
 
 local GreenGem = {}
 
 GreenGem.TAG_TARGETABLE = "greengem_targetable"
 GreenGem.TAG_ATTUNED = "greengem_attuned"
 
--- 每颗绿宝石提供/撤销的位面伤害
+-- 绿宝石提供的位面伤害（永久）
 GreenGem.PLANAR_GAIN = 30
-
--- 效果持续一天（TUNING.TOTAL_DAY_TIME = 480 秒），到期自动失效
-GreenGem.DURATION = TUNING.TOTAL_DAY_TIME
 
 --------------------------------------------------------------------------
 -- 改造状态的客户端镜像
@@ -54,22 +46,6 @@ local function EnsureAttunedNet(inst)
 		inst._greengem_net = net_bool(inst.GUID, "spear.greengem", "greengemdirty")
 	end
 	return inst._greengem_net
-end
-
--- 剩余秒数同步给客户端，供物品名 / Insight 描述显示
---
--- 注意这里同步的是「发送那一刻的剩余秒数」，不是绝对时间戳：
--- 客户端和服务器是两个进程，GetTime() 不同源，同步时间戳会算出离谱的值。
--- 客户端收到后记下本地基准时间，再自己倒数。
-local function EnsureExpireNet(inst)
-	if inst._greengem_expire_net == nil then
-		inst._greengem_expire_net =
-			net_int(inst.GUID, "spear.greengemexpire", "greengemexpiredirty")
-		inst:ListenForEvent("greengemexpiredirty", function(i)
-			i._greengem_net_base = GetTime()
-		end)
-	end
-	return inst._greengem_expire_net
 end
 
 local function MarkAttuned(inst)
@@ -92,17 +68,22 @@ local function IsAncient(ent)
 	return net ~= nil and net:value()
 end
 
--- 前缀匹配，兼皮肤版 prefab（spear_wathgrithr_lightning_charged[_skin]）
+-- 前缀匹配，兼皮肤版 prefab（spear_wathgrithr_lightning_charged[_skin]）。
+-- 当前限制已注释，普通古铸奔雷矛也能改造；如需恢复只允许充能形态，
+-- 取消 IsEligibleTarget 里那段注释即可。
 local function IsChargedSpearPrefab(prefab)
 	return prefab ~= nil
 		and prefab:sub(1, #Shared.SPEAR_CHARGED) == Shared.SPEAR_CHARGED
 end
 
--- 绿宝石只对「古铸的充能奔雷矛」生效
+-- 绿宝石对「古铸奔雷矛」生效（普通 / 充能均可）
 local function IsEligibleTarget(ent)
-	if ent == nil or ent.HasTag == nil or not IsChargedSpearPrefab(ent.prefab) then
+	if ent == nil or ent.HasTag == nil then
 		return false
 	end
+	-- if not IsChargedSpearPrefab(ent.prefab) then
+	-- 	return false
+	-- end
 	return ent:HasTag(GreenGem.TAG_TARGETABLE) and IsAncient(ent)
 end
 
@@ -141,80 +122,14 @@ local function ApplyStacks(inst, count)
 		planar = inst:AddComponent("planardamage")
 	end
 	planar:SetBaseDamage(planar:GetBaseDamage() + GreenGem.PLANAR_GAIN * count)
-end
-
--- 到期撤销：与 ApplyStacks 严格对称地减回去
-local function RestoreStacks(inst, count)
-	if not TheWorld.ismastersim or count == nil or count <= 0 then
-		return
-	end
-
-	local planar = inst.components.planardamage
-	if planar ~= nil then
-		planar:SetBaseDamage(math.max(0, planar:GetBaseDamage() - GreenGem.PLANAR_GAIN * count))
-	end
-end
-
--- 撤掉强化状态（标签 + 客户端镜像 + 数值），之后可以再次使用绿宝石
-local function ClearAttunement(inst)
-	if not TheWorld.ismastersim then
-		return
-	end
-
-	if inst._greengem_task ~= nil then
-		inst._greengem_task:Cancel()
-		inst._greengem_task = nil
-	end
-
-	local count = inst._greengem_count or 0
-	inst._greengem_count = nil
-	inst._greengem_expire = nil
-
-	inst:RemoveTag(GreenGem.TAG_ATTUNED)
-	EnsureAttunedNet(inst):set(false)
-	EnsureExpireNet(inst):set(0)
-
-	RestoreStacks(inst, count)
-end
-
--- 排定到期任务
---
--- 运行时统一用 _greengem_expire（本进程内的绝对时间）做判定，
--- 但存档只存剩余秒数：GetTime() 从游戏进程启动算起，跨存档不连续，
--- 存绝对时间戳会让「读档后剩余时间被重置成满值」（本体组件也都存 remainingtime）。
-local function StartExpireTimer(inst, duration)
-	if not TheWorld.ismastersim then
-		return
-	end
-
-	if inst._greengem_task ~= nil then
-		inst._greengem_task:Cancel()
-		inst._greengem_task = nil
-	end
-
-	inst._greengem_expire = GetTime() + duration
-	inst._greengem_net_base = GetTime()
-	EnsureExpireNet(inst):set(math.ceil(duration))
-	inst._greengem_task = inst:DoTaskInTime(duration, function(i)
-		i._greengem_task = nil
-		ClearAttunement(i)
-	end)
+	inst._greengem_bonus_applied = true
 end
 
 --------------------------------------------------------------------------
--- 名字兜底：没有 Insight 时把剩余时间拼进物品名
+-- 名字兜底：改造后在物品名上标记「绿宝石」
 --
--- 本体没有物品属性面板，不装 Insight 时唯一能看到的地方就是悬浮物品名。
--- 所以这里在 displaynamefn 外层追加「（绿宝石 4:12/8:00）」。
--- 装了 Insight 时交给 insight_desc.lua 的悬浮行，这里原样返回避免重复。
+-- 本体没有物品属性面板，悬浮物品名是最直观的提示位置。
 --------------------------------------------------------------------------
-local function FormatClock(seconds)
-	seconds = math.floor(seconds + 0.5)
-	local m = math.floor(seconds / 60)
-	local s = seconds % 60
-	return string.format("%d:%02d", m, s)
-end
-
 local function SetupFallbackName(inst)
 	if inst._greengem_fallbackname then
 		return
@@ -232,18 +147,16 @@ local function SetupFallbackName(inst)
 			return nil
 		end
 
-		-- Insight 描述注册成功时由它的悬浮行负责显示，避免重复
+		-- 装了 Insight 时由悬浮描述行显示，避免名字里重复
 		if GreenGem.InsightRegistered then
 			return base
 		end
 
-		local remaining = GreenGem.GetRemaining(i)
-		if remaining <= 0 then
+		if not IsAttuned(i) then
 			return base
 		end
 
-		return string.format("%s（绿宝石 %s/%s）",
-			base, FormatClock(remaining), FormatClock(GreenGem.DURATION))
+		return string.format("%s（绿宝石）", base)
 	end
 end
 
@@ -273,13 +186,8 @@ local function SetupPersist(inst)
 		if refs == data then
 			refs = nil
 		end
-		if (i._greengem_count or 0) > 0 and i._greengem_expire ~= nil then
-			local remaining = i._greengem_expire - GetTime()
-			if remaining > 0 then
-				data.greengem_count = i._greengem_count
-				-- 存剩余秒数，不要存绝对时间戳（见 StartExpireTimer 的说明）
-				data.greengem_remaining = remaining
-			end
+		if IsAttuned(i) then
+			data.greengem = true
 		end
 		return refs
 	end
@@ -294,22 +202,19 @@ local function SetupPersist(inst)
 			return
 		end
 
-		-- 只存了层数、没有剩余时间的老存档视为已过期，不再恢复
-		local remaining = data.greengem_remaining
-		if remaining == nil then
-			-- 更老的存档存的是绝对时间戳，跨进程不可信，按满时长恢复一次
-			remaining = data.greengem_expire ~= nil and GreenGem.DURATION or nil
-		end
-		if remaining == nil or remaining <= 0 then
+		-- 兼容老存档：只要以前改造过，现在一律永久保留
+		local was_attuned = data.greengem
+			or (data.greengem_count or 0) > 0
+			or data.greengem_remaining ~= nil
+			or data.greengem_expire ~= nil
+		if not was_attuned then
 			return
 		end
-		remaining = math.min(remaining, GreenGem.DURATION)
 
 		i._greengem_count = data.greengem_count or 1
 		MarkAttuned(i)
-		-- 读档时 prefab 刚重建，weapon.damage 是默认值，按层数补扣
+		-- 读档时 prefab 刚重建，planardamage 需要按层数补回
 		ApplyStacks(i, i._greengem_count)
-		StartExpireTimer(i, remaining)
 	end
 end
 
@@ -335,9 +240,7 @@ local function SetupUpgradeInherit(inst)
 
 	local oldOnUpgrade = upgradeable.onupgradefn
 	upgradeable.onupgradefn = function(i, upgrader, item)
-		pending = (i._greengem_count ~= nil and i._greengem_expire ~= nil)
-			and { count = i._greengem_count, expire = i._greengem_expire }
-			or nil
+		pending = IsAttuned(i) and (i._greengem_count or 1) or nil
 		local a, b, c = oldOnUpgrade(i, upgrader, item)
 		pending = nil
 		return a, b, c
@@ -364,7 +267,6 @@ local function OnUseGreenGem(gem, target, doer)
 	target._greengem_count = 1
 	MarkAttuned(target)
 	ApplyStacks(target, 1)
-	StartExpireTimer(target, GreenGem.DURATION)
 
 	-- 消耗一颗（绿宝石可堆叠）
 	if gem.components.stackable ~= nil then
@@ -384,7 +286,6 @@ function GreenGem.Setup()
 		-- 双端都要有标签（服务端判定），net 做客户端镜像
 		inst:AddTag(GreenGem.TAG_TARGETABLE)
 		EnsureAttunedNet(inst)
-		EnsureExpireNet(inst)
 		SetupFallbackName(inst)
 
 		if not TheWorld.ismastersim then
@@ -394,15 +295,11 @@ function GreenGem.Setup()
 		SetupPersist(inst)
 		SetupUpgradeInherit(inst)
 
-		-- 刚由普通矛升级而来的充能矛：接力改造状态与剩余时间
+		-- 刚由普通矛升级而来的充能矛：接力永久改造状态
 		if pending ~= nil then
-			local remaining = pending.expire - GetTime()
-			if remaining > 0 then
-				inst._greengem_count = pending.count
-				MarkAttuned(inst)
-				ApplyStacks(inst, pending.count)
-				StartExpireTimer(inst, remaining)
-			end
+			inst._greengem_count = pending
+			MarkAttuned(inst)
+			ApplyStacks(inst, pending)
 		end
 	end
 
@@ -440,27 +337,33 @@ function GreenGem.Setup()
 end
 
 --------------------------------------------------------------------------
--- 供外部（Insight 描述等）查询剩余时间
+-- 供外部查询 / 施加改造状态
 --
--- net 里是「同步那一刻的剩余秒数」，用本地 GetTime() 相对基准倒数，
--- 服务端和客户端各自计时都不会串。
+-- 改造已改为永久有效，没有剩余时间；保留 GetRemaining 仅为了兼容旧调用。
 --------------------------------------------------------------------------
-function GreenGem.GetRemaining(inst)
-	if inst == nil then
-		return 0
-	end
-	local net = inst._greengem_expire_net
-	local secs = net ~= nil and net:value() or 0
-	if secs == nil or secs <= 0 then
-		return 0
+function GreenGem.IsAttuned(inst)
+	return IsAttuned(inst)
+end
+
+-- 把永久绿宝石状态施加到一把新生成的矛上（月台换矛 / 读档重建用）。
+-- 只应在刚 SpawnPrefab、尚未加成的实体上调用；
+-- 内部用 _greengem_bonus_applied 防止重复加位面伤害。
+function GreenGem.Apply(inst, count)
+	if not TheWorld.ismastersim or inst == nil or not inst:IsValid() then
+		return
 	end
 
-	local elapsed = GetTime() - (inst._greengem_net_base or GetTime())
-	local remaining = secs - elapsed
-	if remaining <= 0 then
-		return 0
+	count = count or inst._greengem_count or 1
+	inst._greengem_count = count
+	MarkAttuned(inst)
+
+	if not inst._greengem_bonus_applied then
+		ApplyStacks(inst, count)
 	end
-	return math.min(remaining, GreenGem.DURATION)
+end
+
+function GreenGem.GetRemaining(inst)
+	return 0
 end
 
 return GreenGem

@@ -161,6 +161,45 @@ function Moonforged.Apply(inst)
 end
 
 --------------------------------------------------------------------------
+-- 升级成充能矛时继承月淬状态
+--
+-- 本体 Lightning_OnUpgraded 会 SpawnPrefab 一把新矛再把旧矛 Remove，
+-- 新矛不会带上旧矛的运行时标签，所以用一个模块级临时值接力。
+--------------------------------------------------------------------------
+local pending_upgrade = nil
+
+function Moonforged.SetupUpgradeInherit(inst)
+	if not TheWorld.ismastersim then
+		return
+	end
+
+	local upgradeable = inst.components.upgradeable
+	if upgradeable == nil or upgradeable.onupgradefn == nil then
+		return
+	end
+
+	if inst._moonforged_upgrade_inherit then
+		return
+	end
+	inst._moonforged_upgrade_inherit = true
+
+	local oldOnUpgrade = upgradeable.onupgradefn
+	upgradeable.onupgradefn = function(i, upgrader, item)
+		pending_upgrade = i:HasTag(Config.MOON_TAG) or nil
+		local a, b, c = oldOnUpgrade(i, upgrader, item)
+		pending_upgrade = nil
+		return a, b, c
+	end
+end
+
+-- 新矛在 PostInit 阶段调用：若刚才的升级来源带月淬状态，立即补上
+function Moonforged.ApplyPendingUpgrade(inst)
+	if pending_upgrade then
+		Moonforged.Apply(inst)
+	end
+end
+
+--------------------------------------------------------------------------
 -- 充能矛（原版 spear_wathgrithr_lightning_charged）的初始化
 -- 与月淬不同：只解锁装备 + 夜修，不加暗影增伤
 --------------------------------------------------------------------------

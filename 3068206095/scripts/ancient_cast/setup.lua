@@ -36,6 +36,10 @@ local function SetupSpearPrefabs()
 		Ancientcast.SetupName(inst)
 		Ancientcast.SetupPersist(inst)
 		Ancientcast.SetupBeequeenImmune(inst)
+
+		-- 普通矛升级成充能矛时，把古铸状态接力给新矛
+		Ancientcast.SetupUpgradeInherit(inst)
+		Ancientcast.ApplyPendingUpgrade(inst)
 	end
 
 	-- 充能矛：补一个 batteryuser 组件

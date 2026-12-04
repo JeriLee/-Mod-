@@ -1,12 +1,11 @@
 -- 奔雷矛 · 黄宝石改造
 --
 -- 与绿宝石（greengem.lua）同一套交互与生命周期，只是效果不同：
---   手持黄宝石对「古铸的充能奔雷矛」使用 → 改造成功
+--   手持黄宝石对「古铸奔雷矛」（普通 / 充能均可）使用 → 改造成功
 --   效果（只在冲刺那一下生效，不改任何常驻数值面板）：
 --     1. 冲刺伤害 ×2
 --     2. 冲刺命中的电击僵直 0.8 秒 → 2.4 秒
---   持续一天（TUNING.TOTAL_DAY_TIME = 480 秒），到期自动失效，
---   失效后可以再用一颗黄宝石。
+--   永久有效，不再到期，也不需要再次使用黄宝石。
 --
 -- 交互完全复用本体的 useabletargeteditem（componentactions.lua 的
 -- USEITEM -> useabletargeteditem），与绿宝石完全一致，两块宝石互不影响，
@@ -15,10 +14,10 @@
 -- 约定的标签：
 --     yellowgem_targetable  加在奔雷矛上 → 可被黄宝石改造
 --     yellowgem_attuned     加在奔雷矛上 → 已被改造（每把武器只允许一颗）
--- 客户端读不到服务端标签，所以额外挂 net_bool / net_int 做镜像。
+-- 客户端读不到服务端标签，所以额外挂 net_bool 做镜像。
 --
--- 使用门槛：只有「古铸的充能奔雷矛」可以用黄宝石，
--- 即 prefab == spear_wathgrithr_lightning_charged 且带古铸状态
+-- 使用门槛：古铸奔雷矛（普通 / 充能均可）可以用黄宝石，
+-- 即带古铸状态 + yellowgem_targetable 标签
 -- （服务端看 ancient 标签，客户端看 ancientcast 模块同步的 net 标记）。
 
 local G = require("shared/genv")
@@ -28,11 +27,8 @@ local AncientConfig = require("ancient_cast/config")
 
 local AddPrefabPostInit = G.Get("AddPrefabPostInit")
 local net_bool = G.Get("net_bool")
-local net_int = G.Get("net_int")
-local TUNING = G.Get("TUNING")
 local FRAMES = G.Get("FRAMES")
 local TheWorld = G.Lazy("TheWorld")
-local GetTime = G.Lazy("GetTime")
 
 local YellowGem = {}
 
@@ -46,9 +42,6 @@ YellowGem.LUNGE_DMG_MULT = 2
 -- = 0.8 秒。
 YellowGem.STUN = 2.4
 
--- 效果持续一天，与绿宝石一致
-YellowGem.DURATION = TUNING.TOTAL_DAY_TIME
-
 --------------------------------------------------------------------------
 -- 改造状态的客户端镜像
 --------------------------------------------------------------------------
@@ -57,22 +50,6 @@ local function EnsureAttunedNet(inst)
 		inst._yellowgem_net = net_bool(inst.GUID, "spear.yellowgem", "yellowgemdirty")
 	end
 	return inst._yellowgem_net
-end
-
--- 剩余秒数同步给客户端，供物品名显示
---
--- 同步的是「发送那一刻的剩余秒数」，不是绝对时间戳：
--- 客户端和服务器是两个进程，GetTime() 不同源，同步时间戳会算出离谱的值。
--- 客户端收到后记下本地基准时间，再自己倒数。
-local function EnsureExpireNet(inst)
-	if inst._yellowgem_expire_net == nil then
-		inst._yellowgem_expire_net =
-			net_int(inst.GUID, "spear.yellowgemexpire", "yellowgemexpiredirty")
-		inst:ListenForEvent("yellowgemexpiredirty", function(i)
-			i._yellowgem_net_base = GetTime()
-		end)
-	end
-	return inst._yellowgem_expire_net
 end
 
 -- 前向声明：改造生效时补挂冲刺钩子（实现见文件后面的 HookLunge）。
@@ -103,17 +80,22 @@ local function IsAncient(ent)
 	return net ~= nil and net:value()
 end
 
--- 前缀匹配，兼皮肤版 prefab（spear_wathgrithr_lightning_charged[_skin]）
+-- 前缀匹配，兼皮肤版 prefab（spear_wathgrithr_lightning_charged[_skin]）。
+-- 当前限制已注释，普通古铸奔雷矛也能改造；如需恢复只允许充能形态，
+-- 取消 IsEligibleTarget 里那段注释即可。
 local function IsChargedSpearPrefab(prefab)
 	return prefab ~= nil
 		and prefab:sub(1, #Shared.SPEAR_CHARGED) == Shared.SPEAR_CHARGED
 end
 
--- 黄宝石只对「古铸的充能奔雷矛」生效
+-- 黄宝石对「古铸奔雷矛」生效（普通 / 充能均可）
 local function IsEligibleTarget(ent)
-	if ent == nil or ent.HasTag == nil or not IsChargedSpearPrefab(ent.prefab) then
+	if ent == nil or ent.HasTag == nil then
 		return false
 	end
+	-- if not IsChargedSpearPrefab(ent.prefab) then
+	-- 	return false
+	-- end
 	return ent:HasTag(YellowGem.TAG_TARGETABLE) and IsAncient(ent)
 end
 
@@ -133,65 +115,8 @@ local function IsUsableTarget(ent)
 end
 
 --------------------------------------------------------------------------
--- 到期处理
---
--- 两种效果都是「冲刺时现算」的，没有落在属性上的数字，所以撤掉时
--- 只需要清标签 / net / 计时器，不用回滚任何面板数值。
+-- 名字兜底：改造后在物品名上标记「黄宝石」
 --------------------------------------------------------------------------
-local function ClearAttunement(inst)
-	if not TheWorld.ismastersim then
-		return
-	end
-
-	if inst._yellowgem_task ~= nil then
-		inst._yellowgem_task:Cancel()
-		inst._yellowgem_task = nil
-	end
-
-	inst._yellowgem_count = nil
-	inst._yellowgem_expire = nil
-
-	inst:RemoveTag(YellowGem.TAG_ATTUNED)
-	EnsureAttunedNet(inst):set(false)
-	EnsureExpireNet(inst):set(0)
-end
-
--- 排定到期任务
---
--- 运行时用 _yellowgem_expire（本进程内的绝对时间）做判定，
--- 但存档只存剩余秒数：GetTime() 从游戏进程启动算起，跨存档不连续，
--- 存绝对时间戳会让「读档后剩余时间被重置成满值」（本体组件也都存 remainingtime）。
-local function StartExpireTimer(inst, duration)
-	if not TheWorld.ismastersim then
-		return
-	end
-
-	if inst._yellowgem_task ~= nil then
-		inst._yellowgem_task:Cancel()
-		inst._yellowgem_task = nil
-	end
-
-	inst._yellowgem_expire = GetTime() + duration
-	inst._yellowgem_net_base = GetTime()
-	EnsureExpireNet(inst):set(math.ceil(duration))
-	inst._yellowgem_task = inst:DoTaskInTime(duration, function(i)
-		i._yellowgem_task = nil
-		ClearAttunement(i)
-	end)
-end
-
---------------------------------------------------------------------------
--- 名字兜底：把剩余时间拼进物品名
---
--- 服务端/客户端都能算（到期时间戳走 net_int），与绿宝石的写法一致。
---------------------------------------------------------------------------
-local function FormatClock(seconds)
-	seconds = math.floor(seconds + 0.5)
-	local m = math.floor(seconds / 60)
-	local s = seconds % 60
-	return string.format("%d:%02d", m, s)
-end
-
 local function SetupFallbackName(inst)
 	if inst._yellowgem_fallbackname then
 		return
@@ -208,13 +133,11 @@ local function SetupFallbackName(inst)
 			return nil
 		end
 
-		local remaining = YellowGem.GetRemaining(i)
-		if remaining <= 0 then
+		if not IsAttuned(i) then
 			return base
 		end
 
-		return string.format("%s（黄宝石 %s/%s）",
-			base, FormatClock(remaining), FormatClock(YellowGem.DURATION))
+		return string.format("%s（黄宝石）", base)
 	end
 end
 
@@ -387,13 +310,8 @@ local function SetupPersist(inst)
 		if refs == data then
 			refs = nil
 		end
-		if (i._yellowgem_count or 0) > 0 and i._yellowgem_expire ~= nil then
-			local remaining = i._yellowgem_expire - GetTime()
-			if remaining > 0 then
-				data.yellowgem_count = i._yellowgem_count
-				-- 存剩余秒数，不要存绝对时间戳（见 StartExpireTimer 的说明）
-				data.yellowgem_remaining = remaining
-			end
+		if IsAttuned(i) then
+			data.yellowgem = true
 		end
 		return refs
 	end
@@ -408,19 +326,17 @@ local function SetupPersist(inst)
 			return
 		end
 
-		local remaining = data.yellowgem_remaining
-		if remaining == nil then
-			-- 更老的存档存的是绝对时间戳，跨进程不可信，按满时长恢复一次
-			remaining = data.yellowgem_expire ~= nil and YellowGem.DURATION or nil
-		end
-		if remaining == nil or remaining <= 0 then
+		-- 兼容老存档：只要以前改造过，现在一律永久保留
+		local was_attuned = data.yellowgem
+			or (data.yellowgem_count or 0) > 0
+			or data.yellowgem_remaining ~= nil
+			or data.yellowgem_expire ~= nil
+		if not was_attuned then
 			return
 		end
-		remaining = math.min(remaining, YellowGem.DURATION)
 
 		i._yellowgem_count = data.yellowgem_count or 1
 		MarkAttuned(i)
-		StartExpireTimer(i, remaining)
 	end
 end
 
@@ -445,9 +361,7 @@ local function SetupUpgradeInherit(inst)
 
 	local oldOnUpgrade = upgradeable.onupgradefn
 	upgradeable.onupgradefn = function(i, upgrader, item)
-		pending = (i._yellowgem_count ~= nil and i._yellowgem_expire ~= nil)
-			and { count = i._yellowgem_count, expire = i._yellowgem_expire }
-			or nil
+		pending = IsAttuned(i) and (i._yellowgem_count or 1) or nil
 		local a, b, c = oldOnUpgrade(i, upgrader, item)
 		pending = nil
 		return a, b, c
@@ -469,7 +383,6 @@ local function OnUseYellowGem(gem, target, doer)
 
 	target._yellowgem_count = 1
 	MarkAttuned(target)
-	StartExpireTimer(target, YellowGem.DURATION)
 
 	-- 消耗一颗（黄宝石可堆叠）
 	if gem.components.stackable ~= nil then
@@ -489,7 +402,6 @@ function YellowGem.Setup()
 		-- 双端都要有标签（服务端判定），net 做客户端镜像
 		inst:AddTag(YellowGem.TAG_TARGETABLE)
 		EnsureAttunedNet(inst)
-		EnsureExpireNet(inst)
 		SetupFallbackName(inst)
 
 		if not TheWorld.ismastersim then
@@ -500,14 +412,10 @@ function YellowGem.Setup()
 		SetupPersist(inst)
 		SetupUpgradeInherit(inst)
 
-		-- 刚由普通矛升级而来的充能矛：接力改造状态与剩余时间
+		-- 刚由普通矛升级而来的充能矛：接力永久改造状态
 		if pending ~= nil then
-			local remaining = pending.expire - GetTime()
-			if remaining > 0 then
-				inst._yellowgem_count = pending.count
-				MarkAttuned(inst)
-				StartExpireTimer(inst, remaining)
-			end
+			inst._yellowgem_count = pending
+			MarkAttuned(inst)
 		end
 	end
 
@@ -540,25 +448,27 @@ function YellowGem.Setup()
 end
 
 --------------------------------------------------------------------------
--- 供外部查询剩余时间
+-- 供外部查询 / 施加改造状态
 --
--- net 里是「同步那一刻的剩余秒数」，用本地 GetTime() 相对基准倒数，
--- 服务端和客户端各自计时都不会串。
+-- 改造已改为永久有效，没有剩余时间；保留 GetRemaining 仅为了兼容旧调用。
 --------------------------------------------------------------------------
+function YellowGem.IsAttuned(inst)
+	return IsAttuned(inst)
+end
+
+-- 把永久黄宝石状态施加到一把新生成的矛上（月台换矛 / 读档重建用）。
+-- MarkAttuned 本身幂等，重复调用不会叠加任何数值。
+function YellowGem.Apply(inst)
+	if not TheWorld.ismastersim or inst == nil or not inst:IsValid() then
+		return
+	end
+
+	inst._yellowgem_count = inst._yellowgem_count or 1
+	MarkAttuned(inst)
+end
+
 function YellowGem.GetRemaining(inst)
-	if inst == nil then
-		return 0
-	end
-	local net = inst._yellowgem_expire_net
-	local secs = net ~= nil and net:value() or 0
-	if secs == nil or secs <= 0 then
-		return 0
-	end
-	local remaining = secs - (GetTime() - (inst._yellowgem_net_base or GetTime()))
-	if remaining <= 0 then
-		return 0
-	end
-	return math.min(remaining, YellowGem.DURATION)
+	return 0
 end
 
 return YellowGem

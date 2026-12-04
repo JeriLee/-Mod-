@@ -175,6 +175,46 @@ function Ancientcast.Apply(inst)
 end
 
 --------------------------------------------------------------------------
+-- 升级成充能矛时继承古铸状态
+--
+-- 本体 Lightning_OnUpgraded 会 SpawnPrefab 一把新矛再把旧矛 Remove，
+-- 新矛不会带上旧矛的运行时标签，所以用一个模块级临时值接力。
+-- SpawnPrefab 发生在 onupgradefn 内部，此时能把值写进新矛的 PostInit。
+--------------------------------------------------------------------------
+local pending_upgrade = nil
+
+function Ancientcast.SetupUpgradeInherit(inst)
+	if not TheWorld.ismastersim then
+		return
+	end
+
+	local upgradeable = inst.components.upgradeable
+	if upgradeable == nil or upgradeable.onupgradefn == nil then
+		return
+	end
+
+	if inst._ancientcast_upgrade_inherit then
+		return
+	end
+	inst._ancientcast_upgrade_inherit = true
+
+	local oldOnUpgrade = upgradeable.onupgradefn
+	upgradeable.onupgradefn = function(i, upgrader, item)
+		pending_upgrade = i:HasTag(Config.ANCIENT_TAG) or nil
+		local a, b, c = oldOnUpgrade(i, upgrader, item)
+		pending_upgrade = nil
+		return a, b, c
+	end
+end
+
+-- 新矛在 PostInit 阶段调用：若刚才的升级来源带古铸状态，立即补上
+function Ancientcast.ApplyPendingUpgrade(inst)
+	if pending_upgrade then
+		Ancientcast.Apply(inst)
+	end
+end
+
+--------------------------------------------------------------------------
 -- 让 "ancient" 标签随存档保存/恢复
 -- AddTag 添加的标签不会写入存档，所以额外把标记写进 SaveRecord。
 -- 读档时 prefab 会重新初始化，因此按标签重建古铸效果。

@@ -21,16 +21,16 @@ local DESC_MOD = Adaptive(
 	3. Ancient Cast
 	   - At the Ancient Pseudoscience Station, spend 5 Thulecite to "ancient-cast" the spear.
 	   - Immunity to Bee Queen's slow + bonus damage vs. Giant bosses.
-	4. Gem Attunement (Ancient Charged Elding Spear only)
-	   - Green Gem: +30 planar damage, lasts one day.
-	   - Yellow Gem: lunge damage x2, lunge electrocute stun 2.4s, lasts one day.
-	   - Each spear can hold one gem of each colour; re-apply after it expires.
+	4. Gem Attunement (Ancient Elding Spear)
+	   - Green Gem: +30 planar damage, permanent.
+	   - Yellow Gem: lunge damage x2, lunge electrocute stun 2.4s, permanent.
+	   - Each spear can hold one gem of each colour.
 	5. Notes
-	   - The item name shows the remaining attunement time.
-	   - With the Insight mod installed, the green gem timer is shown in the inspect description.
+	   - The item name shows the gem attunement.
+	   - With the Insight mod installed, the gem attunement is shown in the inspect description.
 	Main features can be toggled or tuned in the mod configuration.
 
-	Version: 0.3
+	Version: 0.4
 ]],
 [[
 	为女武神的专属武器「奔雷矛」扩展全新玩法：
@@ -43,16 +43,16 @@ local DESC_MOD = Adaptive(
 	3. 古铸
 	   - 在远古伪科学站花 5 个铥矿给奔雷矛「古铸」。
 	   - 免疫蜂后减速，并对巨人 boss 增伤。
-	4. 宝石改造（仅「古铸的充能奔雷矛」）
-	   - 绿宝石：位面伤害 +30，持续一天。
-	   - 黄宝石：冲刺伤害 x2，冲刺造成的电击僵直 2.4 秒，持续一天。
-	   - 每把矛每种宝石只能吸收一颗，到期后可以再次改造。
+	4. 宝石改造（「古铸奔雷矛」，普通 / 充能均可）
+	   - 绿宝石：位面伤害 +30，永久有效。
+	   - 黄宝石：冲刺伤害 x2，冲刺造成的电击僵直 2.4 秒，永久有效。
+	   - 每把矛每种宝石只能吸收一颗。
 	5. 其它
-	   - 物品名会显示宝石改造的剩余时间。
-	   - 安装 Insight 模组时，绿宝石的剩余时间显示在物品悬浮描述里。
+	   - 物品名会显示宝石改造状态。
+	   - 安装 Insight 模组时，宝石改造状态显示在物品悬浮描述里。
 	月台充能、古铸等功能可在模组设置里开关或调整。
 
-	版本: 0.3
+	版本: 0.4
 ]],
 [[
 	為女武神的專屬武器「奔雷矛」擴展全新玩法：
@@ -65,23 +65,23 @@ local DESC_MOD = Adaptive(
 	3. 古鑄
 	   - 在遠古偽科學站花 5 個銩礦給奔雷矛「古鑄」。
 	   - 免疫蜂后減速，並對巨人 boss 增傷。
-	4. 寶石改造（僅「古鑄的充能奔雷矛」）
-	   - 綠寶石：位面傷害 +30，持續一天。
-	   - 黃寶石：衝刺傷害 x2，衝刺造成的電擊僵直 2.4 秒，持續一天。
-	   - 每把矛每種寶石只能吸收一顆，到期後可以再次改造。
+	4. 寶石改造（「古鑄奔雷矛」，普通 / 充能均可）
+	   - 綠寶石：位面傷害 +30，永久有效。
+	   - 黃寶石：衝刺傷害 x2，衝刺造成的電擊僵直 2.4 秒，永久有效。
+	   - 每把矛每種寶石只能吸收一顆。
 	5. 其它
-	   - 物品名會顯示寶石改造的剩餘時間。
-	   - 安裝 Insight 模組時，綠寶石的剩餘時間顯示在物品懸浮描述裡。
+	   - 物品名稱會顯示寶石改造狀態。
+	   - 安裝 Insight 模組時，寶石改造狀態顯示在物品懸浮描述裡。
 	月台充能、古鑄等功能可在模組設定裡開關或調整。
 
-	版本: 0.3
+	版本: 0.4
 ]]
 )
 
 name = NAME_MOD
 description = DESC_MOD
 author = "LarkinRon"
-version = "0.3"
+version = "0.4"
 
 forumthread = ""
 

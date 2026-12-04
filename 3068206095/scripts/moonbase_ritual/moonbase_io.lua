@@ -8,6 +8,8 @@
 --     _thunderspear_skinid   皮肤 id
 --     _thunderspear_ismoon   是否已月淬
 --     _thunderspear_isancient 是否已古铸
+--     _thunderspear_greengem 绿宝石改造层数（nil = 无）
+--     _thunderspear_yellowgem 是否已黄宝石改造
 --     _thunderspear_charges  已完成的充能次数
 --     _thunderspear_charging 是否正在充能
 --   同时 _staffinst 持有一个真实武器实体（AddChild + RemoveFromScene），
@@ -25,10 +27,30 @@ local Moonforged = require("moonbase_ritual/moonforged")
 local Ancientcast = require("ancient_cast/ancientcast")
 local AncientConfig = require("ancient_cast/config")
 local MoonRepair = require("moonbase_ritual/moonbase_repair")
+local GreenGem = require("lightning_spear/greengem")
+local YellowGem = require("lightning_spear/yellowgem")
 
 local SpawnPrefab = G.Lazy("SpawnPrefab")
 
 local MoonIO = {}
+
+--------------------------------------------------------------------------
+-- 内部：把宝石改造状态施加到新生成的代理矛上
+--
+-- 月台插矛 / 月淬都会 SpawnPrefab 一把新矛，新矛不会带旧矛的运行时字段，
+-- 所以宝石状态必须由月台记录下来，再在每次重建代理时补回去。
+--------------------------------------------------------------------------
+local function ApplyGemState(inst, greengem_count, yellowgem)
+	if inst == nil then
+		return
+	end
+	if greengem_count ~= nil then
+		GreenGem.Apply(inst, greengem_count)
+	end
+	if yellowgem then
+		YellowGem.Apply(inst)
+	end
+end
 
 --------------------------------------------------------------------------
 -- 内部：停止充能与相关特效
@@ -62,6 +84,8 @@ local function DetachProxy(inst, uses, was_moon, was_ancient)
 		if was_ancient then
 			Ancientcast.Apply(result)
 		end
+		-- 宝石状态也补一次（内部幂等，不会重复加位面伤害）
+		ApplyGemState(result, inst._thunderspear_greengem, inst._thunderspear_yellowgem)
 		return result
 	end
 
@@ -80,6 +104,7 @@ local function DetachProxy(inst, uses, was_moon, was_ancient)
 		if was_ancient then
 			Ancientcast.Apply(result)
 		end
+		ApplyGemState(result, inst._thunderspear_greengem, inst._thunderspear_yellowgem)
 	end
 	return result
 end
@@ -94,6 +119,8 @@ local function ClearState(inst)
 	inst._thunderspear_skinid = nil
 	inst._thunderspear_ismoon = nil
 	inst._thunderspear_isancient = nil
+	inst._thunderspear_greengem = nil
+	inst._thunderspear_yellowgem = nil
 	inst._thunderspear_charges = 0
 	inst._staffuse = nil
 end
@@ -130,6 +157,9 @@ function MoonIO.Insert(inst, item)
 	inst._thunderspear_skinid = skinid
 	inst._thunderspear_ismoon = item:HasTag(Config.MOON_TAG)
 	inst._thunderspear_isancient = item:HasTag(AncientConfig.ANCIENT_TAG)
+	inst._thunderspear_greengem = GreenGem.IsAttuned(item)
+		and (item._greengem_count or 1) or nil
+	inst._thunderspear_yellowgem = YellowGem.IsAttuned(item) or nil
 	inst._thunderspear_charges = 0
 	inst._thunderspear_charging = nil
 
@@ -151,6 +181,8 @@ function MoonIO.Insert(inst, item)
 		if proxy.components.finiteuses ~= nil then
 			proxy.components.finiteuses:SetPercent(uses)
 		end
+		-- 新矛不会继承旧矛的宝石运行时状态，插矛时补回去
+		ApplyGemState(proxy, inst._thunderspear_greengem, inst._thunderspear_yellowgem)
 		inst:AddChild(proxy)
 		proxy.Transform:SetPosition(0, 0, 0)
 		proxy:RemoveFromScene()

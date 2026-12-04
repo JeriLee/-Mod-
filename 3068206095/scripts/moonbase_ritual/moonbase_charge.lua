@@ -16,11 +16,31 @@ local FxSymbol = require("moonbase_ritual/fx_symbol")
 local FxCharge = require("moonbase_ritual/fx_charge")
 local Moonforged = require("moonbase_ritual/moonforged")
 local Ancientcast = require("ancient_cast/ancientcast")
+local GreenGem = require("lightning_spear/greengem")
+local YellowGem = require("lightning_spear/yellowgem")
 
 local TheWorld = G.Lazy("TheWorld")
 local SpawnPrefab = G.Lazy("SpawnPrefab")
 
 local MoonCharge = {}
+
+--------------------------------------------------------------------------
+-- 内部：把宝石改造状态施加到新生成的代理矛上
+--
+-- 月淬会 SpawnPrefab 一把新矛，新矛不会带旧矛的运行时字段，
+-- 宝石状态由月台记录，这里负责补回去。
+--------------------------------------------------------------------------
+local function ApplyGemState(inst, greengem_count, yellowgem)
+	if inst == nil then
+		return
+	end
+	if greengem_count ~= nil then
+		GreenGem.Apply(inst, greengem_count)
+	end
+	if yellowgem then
+		YellowGem.Apply(inst)
+	end
+end
 
 --------------------------------------------------------------------------
 -- 尝试启动充能
@@ -112,6 +132,9 @@ local function FinishMoonforge(i)
 		if i._thunderspear_isancient then
 			Ancientcast.Apply(proxy)
 		end
+
+		-- 绿 / 黄宝石改造同样要保留
+		ApplyGemState(proxy, i._thunderspear_greengem, i._thunderspear_yellowgem)
 	end
 
 	-- 更新月台上显示的贴图
@@ -186,6 +209,8 @@ local function SetupSaveLoad(inst)
 			data.thunderspear_skinid = i._thunderspear_skinid
 			data.thunderspear_ismoon = i._thunderspear_ismoon
 			data.thunderspear_isancient = i._thunderspear_isancient
+			data.thunderspear_greengem = i._thunderspear_greengem
+			data.thunderspear_yellowgem = i._thunderspear_yellowgem
 			data.thunderspear_charges = i._thunderspear_charges
 		end
 	end
@@ -207,6 +232,8 @@ local function SetupSaveLoad(inst)
 		i._thunderspear_skinid = data.thunderspear_skinid
 		i._thunderspear_ismoon = data.thunderspear_ismoon
 		i._thunderspear_isancient = data.thunderspear_isancient
+		i._thunderspear_greengem = data.thunderspear_greengem
+		i._thunderspear_yellowgem = data.thunderspear_yellowgem
 		i._thunderspear_charges = data.thunderspear_charges or 0
 
 		i:DoTaskInTime(0, function(ii)
@@ -227,6 +254,7 @@ local function SetupSaveLoad(inst)
 				if ii._thunderspear_isancient then
 					Ancientcast.Apply(proxy)
 				end
+				ApplyGemState(proxy, ii._thunderspear_greengem, ii._thunderspear_yellowgem)
 				ii:AddChild(proxy)
 				proxy.Transform:SetPosition(0, 0, 0)
 				proxy:RemoveFromScene()

@@ -42,6 +42,10 @@ local function SetupSpearPrefabs()
 		Moonforged.SetupName(inst)
 		Moonforged.MakeTradable(inst)
 		Moonforged.SetupPersist(inst)
+
+		-- 普通矛升级成充能矛时，把月淬状态接力给新矛
+		Moonforged.SetupUpgradeInherit(inst)
+		Moonforged.ApplyPendingUpgrade(inst)
 	end
 
 	AddPrefabPostInit(Config.SPEAR, SetupNormalSpear)
@@ -58,6 +62,9 @@ local function SetupSpearPrefabs()
 		-- 必须也要持久化：否则读档后 moon 标签丢失，
 		-- Apply 不会被调用，暗影增伤 / 夜修 / 改名 / 解锁 全部失效
 		Moonforged.SetupPersist(inst)
+
+		-- 由普通矛升级而来时，把月淬状态接力给新矛
+		Moonforged.ApplyPendingUpgrade(inst)
 	end
 
 	AddPrefabPostInit(Config.SPEAR_CHARGED, SetupCharged)
